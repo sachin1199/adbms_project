@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Smart Health Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <style>
+      body {
+        font-family: "Inter", sans-serif;
+      }
+    </style>
+  </head>
+  <body class="bg-[#F9FAFB] min-h-screen text-[#1E293B]">
+    <!-- NAVBAR -->
+    <header class="bg-[#1E3A8A] text-white py-5 shadow-md">
+      <h1 class="text-3xl font-semibold tracking-wide text-center">
+        🏥 Smart Health Monitoring System
+      </h1>
+    </header>
+
+    <!-- FORM SECTION -->
+    <section
+      class="mt-10 max-w-3xl mx-auto bg-white rounded-xl shadow-sm border border-gray-200 p-8"
+    >
+      <h2 class="text-2xl font-semibold text-[#1E3A8A] mb-6 text-left">
+        Add New Symptom
+      </h2>
+      <form
+        id="symptomForm"
+        class="flex flex-col sm:flex-row items-center gap-4"
+      >
+        <input
+          id="patient_id"
+          type="number"
+          placeholder="Patient ID"
+          class="border border-gray-300 rounded-lg p-2 w-full sm:w-1/3 focus:ring-2 focus:ring-[#0EA5E9] focus:outline-none"
+          required
+        />
+        <input
+          id="symptom"
+          type="text"
+          placeholder="Symptom"
+          class="border border-gray-300 rounded-lg p-2 w-full sm:w-1/3 focus:ring-2 focus:ring-[#0EA5E9] focus:outline-none"
+          required
+        />
+        <button
+          type="submit"
+          class="bg-[#1E3A8A] hover:bg-[#0EA5E9] text-white font-medium py-2 px-6 rounded-lg transition-all"
+        >
+          ➕ Add
+        </button>
+      </form>
+    </section>
+
+    <!-- DASHBOARD -->
+    <main
+      class="mt-10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-8 px-6"
+      id="dashboard"
+    ></main>
+
+    <!-- ANALYTICS PANEL -->
+    <section
+      class="max-w-2xl mx-auto bg-white mt-12 p-6 rounded-xl shadow-sm border border-gray-200"
+    >
+      <h2 class="text-2xl font-semibold text-[#1E3A8A] mb-4">
+        📊 Health Risk Analytics
+      </h2>
+      <canvas id="riskChart"></canvas>
+    </section>
+
+    <!-- MODAL -->
+    <div
+      id="historyModal"
+      class="hidden fixed inset-0 bg-black bg-opacity-40 flex justify-center items-center z-50"
+    >
+      <div class="bg-white rounded-xl shadow-xl p-6 w-[90%] max-w-2xl relative">
+        <button
+          id="closeModal"
+          class="absolute top-3 right-3 text-gray-500 hover:text-black text-2xl font-bold"
+        >
+          &times;
+        </button>
+        <h2 id="modalTitle" class="text-2xl font-semibold text-[#1E3A8A] mb-4">
+          Patient History
+        </h2>
+        <table class="w-full border-collapse border border-gray-200 rounded-lg">
+          <thead class="bg-[#1E3A8A] text-white">
+            <tr>
+              <th class="border border-gray-200 px-4 py-2 text-left">
+                Symptom
+              </th>
+              <th class="border border-gray-200 px-4 py-2 text-left">
+                Diagnosis
+              </th>
+              <th class="border border-gray-200 px-4 py-2 text-left">Date</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody" class="text-gray-700"></tbody>
+        </table>
+        <div class="mt-5 text-right">
+          <button
+            id="downloadReport"
+            class="bg-[#1E3A8A] hover:bg-[#0EA5E9] text-white py-2 px-4 rounded-lg"
+          >
+            🧾 Download PDF Report
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      let activePatientName = "";
+      let activePatientHistory = [];
+
+      // LOAD DASHBOARD DATA
+      async function loadData() {
+        const res = await fetch("/api/health");
+        const data = await res.json();
+        const dash = document.getElementById("dashboard");
+        dash.innerHTML = "";
+
+        data.forEach((d) => {
+          const card = document.createElement("div");
+          card.className =
+            "bg-white rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition p-6 text-left";
+          card.innerHTML = `
+            <h3 class="text-xl font-semibold text-[#1E3A8A] mb-2">${d.name}</h3>
+            <p><b>Age:</b> ${d.age}</p>
+            <p><b>Gender:</b> ${d.gender}</p>
+            <p><b>BMI:</b> ${d.bmi_value} (${d.bmi_category})</p>
+            <p class="mt-2 font-semibold ${
+              d.latest_risk?.includes("Possible")
+                ? "text-[#DC2626]"
+                : "text-[#16A34A]"
+            }">
+              ${d.latest_risk ? d.latest_risk : "No risk data"}
+            </p>
+            <button class="mt-4 bg-[#0EA5E9] hover:bg-[#1E3A8A] text-white px-4 py-2 rounded-lg transition"
+              onclick="showHistory(${d.patient_id}, '${
+            d.name
+          }')">📜 View History</button>
+          `;
+          dash.appendChild(card);
+        });
+
+        loadChart(data);
+      }
+
+      // ================== CHART.JS LOGIC ==================
+      function loadChart(data) {
+        const counts = { Heart: 0, Diabetes: 0, Viral: 0, General: 0 };
+        data.forEach((d) => {
+          if (!d.latest_risk) return;
+          const r = d.latest_risk.toLowerCase();
+          if (r.includes("heart")) counts.Heart++;
+          else if (r.includes("diabetes")) counts.Diabetes++;
+          else if (r.includes("viral")) counts.Viral++;
+          else counts.General++;
+        });
+
+        const ctx = document.getElementById("riskChart").getContext("2d");
+        new Chart(ctx, {
+          type: "doughnut",
+          data: {
+            labels: Object.keys(counts),
+            datasets: [
+              {
+                data: Object.values(counts),
+                backgroundColor: ["#ef4444", "#f59e0b", "#3b82f6", "#10b981"],
+                borderWidth: 1,
+              },
+            ],
+          },
+          options: {
+            plugins: {
+              legend: { position: "bottom" },
+              title: {
+                display: true,
+                text: "Current Health Risk Distribution",
+              },
+            },
+          },
+        });
+      }
+
+      // ================== PATIENT HISTORY MODAL ==================
+      async function showHistory(id, name) {
+        const res = await fetch(`/api/history/${id}`);
+        const history = await res.json();
+        const modal = document.getElementById("historyModal");
+        const modalTitle = document.getElementById("modalTitle");
+        const tbody = document.getElementById("historyBody");
+
+        activePatientName = name;
+        activePatientHistory = history;
+
+        modalTitle.textContent = `Medical History — ${name}`;
+        tbody.innerHTML = "";
+
+        if (history.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="3" class="text-center py-3">No records found.</td></tr>`;
+        } else {
+          history.forEach((h) => {
+            tbody.innerHTML += `
+              <tr class="hover:bg-gray-50">
+                <td class="border border-gray-200 px-4 py-2">${h.symptom}</td>
+                <td class="border border-gray-200 px-4 py-2 text-[#DC2626]">${
+                  h.disease_risk
+                }</td>
+                <td class="border border-gray-200 px-4 py-2">${new Date(
+                  h.report_date
+                ).toLocaleString()}</td>
+              </tr>`;
+          });
+        }
+
+        modal.classList.remove("hidden");
+      }
+
+      // ================== PDF GENERATION ==================
+      document
+        .getElementById("downloadReport")
+        .addEventListener("click", () => {
+          if (!activePatientHistory.length) return alert("No data to export.");
+          const { jsPDF } = window.jspdf;
+          const doc = new jsPDF();
+
+          const generatePDF = () => {
+            // HEADER
+            doc.setFontSize(20);
+            doc.setTextColor(30, 58, 138);
+            doc.text("Smart Health Monitoring System", 35, 15);
+
+            doc.setFontSize(14);
+            doc.setTextColor(0, 0, 0);
+            doc.text(`Patient Report — ${activePatientName}`, 10, 30);
+            doc.text(`Date: ${new Date().toLocaleDateString()}`, 150, 30);
+
+            // BODY
+            doc.setFontSize(12);
+            let y = 45;
+            activePatientHistory.forEach((h, i) => {
+              doc.text(`${i + 1}. Symptom: ${h.symptom}`, 10, y);
+              y += 8;
+              doc.text(`   Diagnosis: ${h.disease_risk}`, 10, y);
+              y += 8;
+              doc.text(
+                `   Date: ${new Date(h.report_date).toLocaleString()}`,
+                10,
+                y
+              );
+              y += 12;
+              if (y > 270) {
+                doc.addPage();
+                y = 20;
+              }
+            });
+
+            // FOOTER
+            doc.setFontSize(10);
+            doc.setTextColor(100);
+            doc.text(
+              "Auto-generated by Smart Health DB — Confidential Medical Data",
+              10,
+              285
+            );
+
+            doc.save(`${activePatientName}_Health_Report.pdf`);
+          };
+
+          const img = new Image();
+          img.src = "logo.png";
+          img.onload = function () {
+            doc.addImage(img, "PNG", 10, 5, 20, 20);
+            generatePDF();
+          };
+          img.onerror = generatePDF;
+        });
+
+      // ================== OTHER UI HANDLERS ==================
+      document.getElementById("closeModal").onclick = () =>
+        document.getElementById("historyModal").classList.add("hidden");
+
+      window.onclick = (e) => {
+        const modal = document.getElementById("historyModal");
+        if (e.target === modal) modal.classList.add("hidden");
+      };
+
+      document
+        .getElementById("symptomForm")
+        .addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const patient_id = document.getElementById("patient_id").value;
+          const symptom = document.getElementById("symptom").value;
+          await fetch("/api/symptom", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ patient_id, symptom }),
+          });
+          alert("✅ Symptom added successfully!");
+          loadData();
+        });
+
+      document.addEventListener("DOMContentLoaded", loadData);
+    </script>
+  </body>
+</html>
